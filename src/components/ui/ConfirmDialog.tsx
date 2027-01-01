@@ -1,4 +1,5 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
+import { lockBodyScroll, unlockBodyScroll } from '../../lib/scrollLock';
 
 interface ConfirmDialogProps {
   open: boolean;
@@ -23,14 +24,27 @@ export function ConfirmDialog({
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
+  const onCancelRef = useRef(onCancel);
+  const loadingRef = useRef(loading);
+
+  useEffect(() => {
+    onCancelRef.current = onCancel;
+    loadingRef.current = loading;
+  }, [onCancel, loading]);
+
   useEffect(() => {
     if (!open) return;
+    lockBodyScroll();
+
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !loading) onCancel();
+      if (e.key === 'Escape' && !loadingRef.current) onCancelRef.current();
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, loading, onCancel]);
+    return () => {
+      unlockBodyScroll();
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open]);
 
   if (!open) return null;
 
