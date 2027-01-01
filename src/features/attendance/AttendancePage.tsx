@@ -31,7 +31,6 @@ import { formatAmount, toNumber } from '../../lib/format';
 import {
   computeAbsenceBreakdown,
   computeSubjectSummaries,
-  sortUrgentSubjects,
 } from '../../lib/calculations';
 import {
   ABSENCE_TYPE_META,
@@ -142,7 +141,6 @@ export function AttendancePage({ userId }: { userId: string }) {
     return m;
   }, [summaries]);
 
-  const urgentSummaries = useMemo(() => sortUrgentSubjects(summaries), [summaries]);
   const breakdown = useMemo(() => computeAbsenceBreakdown(records), [records]);
 
   const chartData = useMemo(
@@ -394,10 +392,10 @@ export function AttendancePage({ userId }: { userId: string }) {
         </div>
       ) : tab === 'dashboard' ? (
         <div className="mt-5 space-y-5">
-          {/* Urgent Subjects first above the fold */}
+          {/* Subjects in manual order matching the "รายวิชา" tab */}
           <section>
             <div className="flex items-center justify-between gap-2 mb-3">
-              <h2 className="text-sm font-semibold text-[#18181B]">รายวิชาเรียงตามโควตาที่ใช้</h2>
+              <h2 className="text-sm font-semibold text-[#18181B]">รายวิชาทั้งหมด</h2>
               <button
                 type="button"
                 onClick={() => setTab('subjects')}
@@ -406,7 +404,7 @@ export function AttendancePage({ userId }: { userId: string }) {
                 จัดการรายวิชา
               </button>
             </div>
-            {urgentSummaries.length === 0 ? (
+            {summaries.length === 0 ? (
               <EmptyState
                 icon={<CalendarClock className="w-6 h-6" />}
                 title="ยังไม่มีรายวิชา"
@@ -419,7 +417,7 @@ export function AttendancePage({ userId }: { userId: string }) {
               />
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                {urgentSummaries.slice(0, 6).map((item) => {
+                {summaries.map((item) => {
                   const color =
                     item.status === 'danger'
                       ? '#B91C1C'

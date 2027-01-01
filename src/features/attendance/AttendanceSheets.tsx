@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { BottomSheet } from '../../components/ui/BottomSheet';
+import { ColorPicker } from '../../components/ui/ColorPicker';
 import { getBangkokToday } from '../../lib/date';
 import { parsePositiveDecimal } from '../../lib/format';
 import {
@@ -142,23 +143,12 @@ export function SubjectSheet({
           </div>
         </div>
 
-        <div>
-          <span className="block text-sm font-medium text-[#18181B] mb-2">สีประจำวิชา</span>
-          <div className="flex flex-wrap gap-2.5">
-            {SWATCH_COLORS.map((swatch) => (
-              <button
-                key={swatch}
-                type="button"
-                aria-label={`เลือกสี ${swatch}`}
-                onClick={() => setColor(swatch)}
-                className={`w-9 h-9 rounded-xl transition-transform ${
-                  color === swatch ? 'ring-2 ring-offset-2 ring-[#18181B] scale-105' : 'opacity-85 hover:opacity-100'
-                }`}
-                style={{ backgroundColor: swatch }}
-              />
-            ))}
-          </div>
-        </div>
+        <ColorPicker
+          label="สีประจำวิชา"
+          value={color}
+          onChange={setColor}
+          presets={SWATCH_COLORS}
+        />
 
         {error && (
           <p role="alert" className="text-sm text-[#B91C1C]">
@@ -201,7 +191,6 @@ export function AbsenceRecordSheet({
 }: AbsenceRecordSheetProps) {
   const [subjectId, setSubjectId] = useState('');
   const [type, setType] = useState<AbsenceType>('absent');
-  const [amount, setAmount] = useState('1');
   const [recordDate, setRecordDate] = useState(getBangkokToday());
   const [note, setNote] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -211,13 +200,11 @@ export function AbsenceRecordSheet({
     if (editingRecord) {
       setSubjectId(editingRecord.subject_id);
       setType(editingRecord.type);
-      setAmount(String(editingRecord.amount));
       setRecordDate(editingRecord.record_date.slice(0, 10));
       setNote(editingRecord.note);
     } else {
       setSubjectId(defaultSubjectId ?? subjects[0]?.id ?? '');
       setType('absent');
-      setAmount('1');
       setRecordDate(getBangkokToday());
       setNote('');
     }
@@ -230,11 +217,6 @@ export function AbsenceRecordSheet({
       setError('กรุณาเลือกรายวิชา');
       return;
     }
-    const parsedAmount = parsePositiveDecimal(amount);
-    if (parsedAmount === null) {
-      setError('จำนวนครั้งต้องเป็นตัวเลขมากกว่า 0');
-      return;
-    }
     if (!recordDate) {
       setError('กรุณาเลือกวันที่');
       return;
@@ -243,7 +225,7 @@ export function AbsenceRecordSheet({
     await onSave({
       subject_id: subjectId,
       type,
-      amount: parsedAmount,
+      amount: editingRecord ? editingRecord.amount : 1,
       record_date: recordDate,
       note: note.trim(),
     });
@@ -320,50 +302,17 @@ export function AbsenceRecordSheet({
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-3">
-          <div>
-            <label htmlFor="rec-amount" className="block text-sm font-medium text-[#18181B] mb-1.5">
-              จำนวน (ครั้ง) *
-            </label>
-            <input
-              id="rec-amount"
-              type="text"
-              inputMode="decimal"
-              value={amount}
-              onChange={(e) => setAmount(e.target.value)}
-              placeholder="1"
-              className="w-full min-h-[44px] px-3.5 rounded-xl border border-[#E6E6E1] text-sm tabular-nums text-[#18181B] focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/15"
-            />
-            <div className="flex gap-1.5 mt-2">
-              {['0.5', '1', '2'].map((preset) => (
-                <button
-                  key={preset}
-                  type="button"
-                  onClick={() => setAmount(preset)}
-                  className={`min-h-[30px] px-2.5 rounded-lg text-xs font-medium tabular-nums border transition-colors ${
-                    amount === preset
-                      ? 'bg-[#18181B] text-white border-[#18181B]'
-                      : 'bg-[#F6F6F4] text-[#64748B] border-[#E6E6E1] hover:text-[#18181B]'
-                  }`}
-                >
-                  {preset}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div>
-            <label htmlFor="rec-date" className="block text-sm font-medium text-[#18181B] mb-1.5">
-              วันที่ *
-            </label>
-            <input
-              id="rec-date"
-              type="date"
-              value={recordDate}
-              onChange={(e) => setRecordDate(e.target.value)}
-              className="w-full min-h-[44px] px-3 rounded-xl border border-[#E6E6E1] text-sm tabular-nums text-[#18181B] focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/15"
-            />
-          </div>
+        <div>
+          <label htmlFor="rec-date" className="block text-sm font-medium text-[#18181B] mb-1.5">
+            วันที่ *
+          </label>
+          <input
+            id="rec-date"
+            type="date"
+            value={recordDate}
+            onChange={(e) => setRecordDate(e.target.value)}
+            className="w-full min-h-[44px] px-3.5 rounded-xl border border-[#E6E6E1] text-sm tabular-nums text-[#18181B] focus:outline-none focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/15"
+          />
         </div>
 
         <div>

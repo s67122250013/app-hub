@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Pencil, Trash2 } from 'lucide-react';
 import { BottomSheet } from '../../components/ui/BottomSheet';
+import { ColorPicker } from '../../components/ui/ColorPicker';
 import { getBangkokToday } from '../../lib/date';
 import {
   formatCurrency,
@@ -465,19 +466,13 @@ export function WalletManagerSheet({
           ))}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {SWATCH_COLORS.slice(0, 7).map((swatch) => (
-            <button
-              key={swatch}
-              type="button"
-              aria-label={`สี ${swatch}`}
-              onClick={() => setColor(swatch)}
-              className={`w-7 h-7 rounded-lg ${
-                color === swatch ? 'ring-2 ring-offset-1 ring-[#18181B]' : 'opacity-80'
-              }`}
-              style={{ backgroundColor: swatch }}
-            />
-          ))}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <ColorPicker
+            value={color}
+            onChange={setColor}
+            presets={SWATCH_COLORS.slice(0, 7)}
+            size="sm"
+          />
           <div className="ml-auto flex items-center gap-2">
             {editingId && (
               <button
@@ -700,19 +695,13 @@ export function FinanceCategoryManagerSheet({
           ))}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {SWATCH_COLORS.map((swatch) => (
-            <button
-              key={swatch}
-              type="button"
-              aria-label={`สี ${swatch}`}
-              onClick={() => setColor(swatch)}
-              className={`w-7 h-7 rounded-lg ${
-                color === swatch ? 'ring-2 ring-offset-1 ring-[#18181B]' : 'opacity-80'
-              }`}
-              style={{ backgroundColor: swatch }}
-            />
-          ))}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <ColorPicker
+            value={color}
+            onChange={setColor}
+            presets={SWATCH_COLORS}
+            size="sm"
+          />
           {editingId && (
             <button
               type="button"

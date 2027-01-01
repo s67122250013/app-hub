@@ -10,19 +10,26 @@ import {
   X,
 } from 'lucide-react';
 import { BottomSheet } from '../../components/ui/BottomSheet';
+import { ColorPicker, type ColorSwatchOption } from '../../components/ui/ColorPicker';
 import { createLocalId } from '../../lib/format';
 import { normalizeChecklist } from '../../lib/calculations';
 import { formatThaiDateTime } from '../../lib/date';
+import {
+  hexToNoteCardColor,
+  normalizeHexColor,
+  noteCardColorToHex,
+} from '../../lib/color';
 import {
   NOTE_CARD_COLORS,
   SWATCH_COLORS,
   type ChecklistItem,
   type Note,
   type NoteCardColor,
+  type NoteCardColorKey,
   type NoteCategory,
 } from '../../types/database';
 
-const CARD_COLOR_KEYS: NoteCardColor[] = [
+const CARD_COLOR_KEYS: NoteCardColorKey[] = [
   'default',
   'sand',
   'sage',
@@ -31,6 +38,13 @@ const CARD_COLOR_KEYS: NoteCardColor[] = [
   'rose',
   'amber',
 ];
+
+const CARD_COLOR_SWATCH_OPTIONS: ColorSwatchOption[] = CARD_COLOR_KEYS.map((key) => ({
+  value: NOTE_CARD_COLORS[key].bg,
+  swatch: NOTE_CARD_COLORS[key].swatch,
+  border: NOTE_CARD_COLORS[key].border,
+  label: NOTE_CARD_COLORS[key].label,
+}));
 
 /* ======================== Note Editor Sheet ======================== */
 
@@ -80,7 +94,11 @@ export function NoteEditorSheet({
       setContent(editingNote.content);
       setCategoryId(editingNote.category_id ?? '');
       setChecklist(normalizeChecklist(editingNote.checklist));
-      setCardColor(editingNote.card_color in NOTE_CARD_COLORS ? editingNote.card_color : 'default');
+      setCardColor(
+        editingNote.card_color in NOTE_CARD_COLORS
+          ? editingNote.card_color
+          : normalizeHexColor(editingNote.card_color) ?? 'default',
+      );
       setIsPinned(editingNote.is_pinned);
       setDueDate(editingNote.due_date ? editingNote.due_date.slice(0, 10) : '');
       setIsArchived(editingNote.is_archived);
@@ -356,30 +374,13 @@ export function NoteEditorSheet({
         </div>
 
         {/* Card color */}
-        <div>
-          <span className="block text-sm font-medium text-[#18181B] mb-2">สีการ์ดโน้ต</span>
-          <div className="flex flex-wrap gap-2">
-            {CARD_COLOR_KEYS.map((key) => {
-              const meta = NOTE_CARD_COLORS[key];
-              const active = cardColor === key;
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => setCardColor(key)}
-                  aria-label={`สีการ์ด ${meta.label}`}
-                  title={meta.label}
-                  className={`w-9 h-9 rounded-xl border transition-transform flex items-center justify-center ${
-                    active ? 'ring-2 ring-offset-1 ring-[#18181B] scale-105' : ''
-                  }`}
-                  style={{ backgroundColor: meta.swatch, borderColor: meta.border }}
-                >
-                  {active && <Check className="w-4 h-4 text-[#18181B]" />}
-                </button>
-              );
-            })}
-          </div>
-        </div>
+        <ColorPicker
+          label="สีการ์ดโน้ต"
+          value={noteCardColorToHex(cardColor)}
+          onChange={(hex) => setCardColor(hexToNoteCardColor(hex))}
+          swatchOptions={CARD_COLOR_SWATCH_OPTIONS}
+          showActiveCheck
+        />
 
         {error && (
           <p role="alert" className="text-sm text-[#B91C1C]">
@@ -466,19 +467,13 @@ export function NoteCategoryManagerSheet({
             {editingId ? 'บันทึก' : 'เพิ่ม'}
           </button>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {SWATCH_COLORS.map((swatch) => (
-            <button
-              key={swatch}
-              type="button"
-              aria-label={`เลือกสี ${swatch}`}
-              onClick={() => setColor(swatch)}
-              className={`w-7 h-7 rounded-lg ${
-                color === swatch ? 'ring-2 ring-offset-1 ring-[#18181B]' : 'opacity-80'
-              }`}
-              style={{ backgroundColor: swatch }}
-            />
-          ))}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <ColorPicker
+            value={color}
+            onChange={setColor}
+            presets={SWATCH_COLORS}
+            size="sm"
+          />
           {editingId && (
             <button
               type="button"

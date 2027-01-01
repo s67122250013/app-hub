@@ -1,6 +1,6 @@
 export type AbsenceType = 'absent' | 'sick' | 'leave' | 'late';
 
-export type NoteCardColor =
+export type NoteCardColorKey =
   | 'default'
   | 'sand'
   | 'sage'
@@ -8,6 +8,8 @@ export type NoteCardColor =
   | 'lavender'
   | 'rose'
   | 'amber';
+
+export type NoteCardColor = NoteCardColorKey | (string & {});
 
 export type FinanceCategoryType = 'income' | 'expense';
 export type TransactionType = 'income' | 'expense' | 'transfer';
