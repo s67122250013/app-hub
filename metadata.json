@@ -1,0 +1,6 @@
+{
+  "name": "App Hub",
+  "description": "ศูนย์รวมระบบเวลาเรียน จดบันทึก และรายรับ–รายจ่ายส่วนตัว",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
