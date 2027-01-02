@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   computeAbsenceBreakdown,
   computeCategoryBreakdown,
+  computeCombinedCashflowSummary,
   computeMonthlySummary,
   computeNoteHubStats,
   computeSubjectSummaries,
@@ -165,4 +166,51 @@ test('Finance balances include all-time transfers while monthly summary excludes
   const breakdown = computeCategoryBreakdown(txs, categories, '2026-12', 'expense');
   assert.equal(breakdown.total, 50);
   assert.equal(breakdown.items[0].name, 'ไม่มีหมวดหมู่');
+});
+
+test('computeCombinedCashflowSummary computes shares, net, and breakdowns across edge cases', () => {
+  const categories: FinanceCategory[] = [
+    { id: 'c1', user_id: 'u1', name: 'Food', type: 'expense', icon: 'utensils', color: '#B91C1C', sort_order: 0, created_at: NOW },
+    { id: 'c2', user_id: 'u1', name: 'Salary', type: 'income', icon: 'briefcase', color: '#15803D', sort_order: 0, created_at: NOW },
+  ];
+  const txs: Transaction[] = [
+    { id: 't1', user_id: 'u1', type: 'income', amount: 1500, wallet_id: 'w1', to_wallet_id: null, category_id: 'c2', note: '', transaction_date: '2027-01-02', created_at: NOW, updated_at: NOW },
+    { id: 't2', user_id: 'u1', type: 'expense', amount: 500, wallet_id: 'w1', to_wallet_id: null, category_id: 'c1', note: '', transaction_date: '2027-01-03', created_at: NOW, updated_at: NOW },
+    { id: 't3', user_id: 'u1', type: 'transfer', amount: 2000, wallet_id: 'w1', to_wallet_id: 'w2', category_id: null, note: '', transaction_date: '2027-01-04', created_at: NOW, updated_at: NOW },
+    { id: 't4', user_id: 'u1', type: 'income', amount: 800, wallet_id: 'w1', to_wallet_id: null, category_id: 'c2', note: '', transaction_date: '2027-02-01', created_at: NOW, updated_at: NOW },
+    { id: 't5', user_id: 'u1', type: 'expense', amount: 250, wallet_id: 'w1', to_wallet_id: null, category_id: 'c1', note: '', transaction_date: '2027-03-01', created_at: NOW, updated_at: NOW },
+  ];
+
+  // Normal month (both income & expense, transfer excluded)
+  const jan = computeCombinedCashflowSummary(txs, categories, '2027-01');
+  assert.equal(jan.income, 1500);
+  assert.equal(jan.expense, 500);
+  assert.equal(jan.net, 1000);
+  assert.equal(jan.totalFlow, 2000);
+  assert.equal(jan.incomeShare, 75);
+  assert.equal(jan.expenseShare, 25);
+  assert.equal(jan.transferCount, 1);
+  assert.equal(jan.incomeBreakdown.items[0].name, 'Salary');
+  assert.equal(jan.expenseBreakdown.items[0].name, 'Food');
+
+  // Income-only month
+  const feb = computeCombinedCashflowSummary(txs, categories, '2027-02');
+  assert.equal(feb.incomeShare, 100);
+  assert.equal(feb.expenseShare, 0);
+  assert.equal(feb.net, 800);
+  assert.equal(feb.expenseBreakdown.items.length, 0);
+
+  // Expense-only month
+  const mar = computeCombinedCashflowSummary(txs, categories, '2027-03');
+  assert.equal(mar.incomeShare, 0);
+  assert.equal(mar.expenseShare, 100);
+  assert.equal(mar.net, -250);
+  assert.equal(mar.incomeBreakdown.items.length, 0);
+
+  // Zero-data month
+  const empty = computeCombinedCashflowSummary(txs, categories, '2027-04');
+  assert.equal(empty.totalFlow, 0);
+  assert.equal(empty.incomeShare, 0);
+  assert.equal(empty.expenseShare, 0);
+  assert.equal(empty.net, 0);
 });

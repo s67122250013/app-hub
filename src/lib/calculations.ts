@@ -341,3 +341,54 @@ export function computeCategoryBreakdown(
     items,
   };
 }
+
+export interface CombinedCashflowSummary {
+  income: number;
+  expense: number;
+  net: number;
+  totalFlow: number;
+  incomeShare: number;
+  expenseShare: number;
+  transferCount: number;
+  incomeBreakdown: { total: number; items: CategoryBreakdownItem[] };
+  expenseBreakdown: { total: number; items: CategoryBreakdownItem[] };
+}
+
+/**
+ * Computes combined monthly income vs. expense summary (excluding transfers)
+ * along with share percentages and per-type category breakdowns.
+ */
+export function computeCombinedCashflowSummary(
+  transactions: Transaction[],
+  categories: FinanceCategory[],
+  monthKey: string,
+): CombinedCashflowSummary {
+  const monthly = computeMonthlySummary(transactions, monthKey);
+  const incomeSatang = toSatang(monthly.income);
+  const expenseSatang = toSatang(monthly.expense);
+  const totalFlowSatang = incomeSatang + expenseSatang;
+
+  let incomeShare = 0;
+  let expenseShare = 0;
+  if (totalFlowSatang > 0) {
+    incomeShare = Math.round((incomeSatang / totalFlowSatang) * 1000) / 10;
+    expenseShare =
+      incomeSatang === 0
+        ? 100
+        : expenseSatang === 0
+          ? 0
+          : Math.round((100 - incomeShare) * 10) / 10;
+  }
+
+  return {
+    income: monthly.income,
+    expense: monthly.expense,
+    net: monthly.net,
+    totalFlow: fromSatang(totalFlowSatang),
+    incomeShare,
+    expenseShare,
+    transferCount: monthly.transferCount,
+    incomeBreakdown: computeCategoryBreakdown(transactions, categories, monthKey, 'income'),
+    expenseBreakdown: computeCategoryBreakdown(transactions, categories, monthKey, 'expense'),
+  };
+}

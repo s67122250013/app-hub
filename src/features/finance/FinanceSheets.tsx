@@ -1,5 +1,23 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Pencil, Trash2 } from 'lucide-react';
+import {
+  DndContext,
+  KeyboardSensor,
+  PointerSensor,
+  TouchSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from '@dnd-kit/core';
+import {
+  SortableContext,
+  arrayMove,
+  sortableKeyboardCoordinates,
+  useSortable,
+  verticalListSortingStrategy,
+} from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
+import { GripVertical, Pencil, Trash2 } from 'lucide-react';
 import { BottomSheet } from '../../components/ui/BottomSheet';
 import { ColorPicker } from '../../components/ui/ColorPicker';
 import { getBangkokToday } from '../../lib/date';
@@ -362,7 +380,79 @@ interface WalletManagerSheetProps {
     id: string,
     payload: { name: string; initial_balance: number; icon: string; color: string },
   ) => Promise<void>;
+  onReorder: (reordered: Wallet[]) => void;
   onDelete: (wallet: Wallet) => void;
+}
+
+interface SortableWalletRowProps {
+  wallet: Wallet;
+  liveBal: number;
+  onEdit: (w: Wallet) => void;
+  onDelete: (w: Wallet) => void;
+}
+
+function SortableWalletRow({ wallet, liveBal, onEdit, onDelete }: SortableWalletRowProps) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+    id: wallet.id,
+  });
+
+  const style: React.CSSProperties = {
+    transform: CSS.Transform.toString(transform),
+    transition,
+    zIndex: isDragging ? 20 : undefined,
+  };
+
+  return (
+    <div
+      ref={setNodeRef}
+      style={style}
+      className={`flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl border bg-white transition-shadow ${
+        isDragging ? 'border-[#0F766E] shadow-lg opacity-95' : 'border-[#E6E6E1]'
+      }`}
+    >
+      <div className="flex items-center gap-2 min-w-0">
+        <button
+          type="button"
+          {...attributes}
+          {...listeners}
+          aria-label={`ลากเพื่อจัดลำดับกระเป๋า ${wallet.name}`}
+          className="min-h-[34px] min-w-[26px] -ml-1 flex items-center justify-center rounded-lg text-[#94A3B8] hover:text-[#18181B] hover:bg-[#F6F6F4] cursor-grab active:cursor-grabbing touch-none shrink-0"
+        >
+          <GripVertical className="w-4 h-4" />
+        </button>
+        <div
+          className="w-9 h-9 rounded-xl flex items-center justify-center text-white shrink-0"
+          style={{ backgroundColor: wallet.color }}
+        >
+          <DynamicIcon name={wallet.icon} className="w-4 h-4" />
+        </div>
+        <div className="min-w-0">
+          <p className="text-sm font-semibold text-[#18181B] truncate">{wallet.name}</p>
+          <p className="text-xs text-[#64748B] tabular-nums">
+            คงเหลือ {formatCurrency(liveBal)} · ตั้งต้น {formatCurrency(wallet.initial_balance, { compact: true })}
+          </p>
+        </div>
+      </div>
+      <div className="flex items-center gap-1 shrink-0">
+        <button
+          type="button"
+          aria-label={`แก้ไขกระเป๋า ${wallet.name}`}
+          onClick={() => onEdit(wallet)}
+          className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg text-[#64748B] hover:bg-[#F6F6F4]"
+        >
+          <Pencil className="w-3.5 h-3.5" />
+        </button>
+        <button
+          type="button"
+          aria-label={`ลบกระเป๋า ${wallet.name}`}
+          onClick={() => onDelete(wallet)}
+          className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg text-[#64748B] hover:text-[#B91C1C] hover:bg-[#FEF2F2]"
+        >
+          <Trash2 className="w-3.5 h-3.5" />
+        </button>
+      </div>
+    </div>
+  );
 }
 
 export function WalletManagerSheet({
@@ -372,8 +462,28 @@ export function WalletManagerSheet({
   balances,
   onCreate,
   onUpdate,
+  onReorder,
   onDelete,
 }: WalletManagerSheetProps) {
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 120, tolerance: 6 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
+
+  const handleDragEnd = (event: DragEndEvent) => {
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
+    const oldIndex = wallets.findIndex((w) => w.id === active.id);
+    const newIndex = wallets.findIndex((w) => w.id === over.id);
+    if (oldIndex < 0 || newIndex < 0) return;
+
+    const reordered = arrayMove(wallets, oldIndex, newIndex).map((w, idx) => ({
+      ...w,
+      sort_order: idx,
+    }));
+    onReorder(reordered);
+  };
   const [editingId, setEditingId] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [initialBalance, setInitialBalance] = useState('0');
@@ -501,54 +611,32 @@ export function WalletManagerSheet({
       </form>
 
       <div className="mt-4 space-y-2">
-        {wallets.map((w) => {
-          const liveBal = balances.get(w.id) ?? w.initial_balance;
-          return (
-            <div
-              key={w.id}
-              className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl border border-[#E6E6E1] bg-white"
-            >
-              <div className="flex items-center gap-3 min-w-0">
-                <div
-                  className="w-9 h-9 rounded-xl flex items-center justify-center text-white shrink-0"
-                  style={{ backgroundColor: w.color }}
-                >
-                  <DynamicIcon name={w.icon} className="w-4 h-4" />
-                </div>
-                <div className="min-w-0">
-                  <p className="text-sm font-semibold text-[#18181B] truncate">{w.name}</p>
-                  <p className="text-xs text-[#64748B] tabular-nums">
-                    คงเหลือ {formatCurrency(liveBal)} · ตั้งต้น {formatCurrency(w.initial_balance, { compact: true })}
-                  </p>
-                </div>
-              </div>
-              <div className="flex items-center gap-1 shrink-0">
-                <button
-                  type="button"
-                  aria-label={`แก้ไขกระเป๋า ${w.name}`}
-                  onClick={() => {
-                    setEditingId(w.id);
-                    setName(w.name);
-                    setInitialBalance(String(w.initial_balance));
-                    setIcon(w.icon);
-                    setColor(w.color);
+        {wallets.length > 1 && (
+          <p className="text-xs text-[#94A3B8] pb-0.5">
+            ลากไอคอนจุดด้านซ้ายเพื่อจัดลำดับการแสดงผลกระเป๋าเงิน
+          </p>
+        )}
+        <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
+          <SortableContext items={wallets.map((w) => w.id)} strategy={verticalListSortingStrategy}>
+            <div className="space-y-2">
+              {wallets.map((w) => (
+                <SortableWalletRow
+                  key={w.id}
+                  wallet={w}
+                  liveBal={balances.get(w.id) ?? w.initial_balance}
+                  onEdit={(wallet) => {
+                    setEditingId(wallet.id);
+                    setName(wallet.name);
+                    setInitialBalance(String(wallet.initial_balance));
+                    setIcon(wallet.icon);
+                    setColor(wallet.color);
                   }}
-                  className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg text-[#64748B] hover:bg-[#F6F6F4]"
-                >
-                  <Pencil className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  aria-label={`ลบกระเป๋า ${w.name}`}
-                  onClick={() => onDelete(w)}
-                  className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg text-[#64748B] hover:text-[#B91C1C] hover:bg-[#FEF2F2]"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              </div>
+                  onDelete={onDelete}
+                />
+              ))}
             </div>
-          );
-        })}
+          </SortableContext>
+        </DndContext>
         {wallets.length === 0 && (
           <p className="py-6 text-center text-sm text-[#94A3B8]">ยังไม่มีกระเป๋าเงิน</p>
         )}

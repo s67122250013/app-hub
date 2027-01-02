@@ -20,6 +20,7 @@ import {
 import { formatCurrency, toNumber } from '../../lib/format';
 import {
   computeCategoryBreakdown,
+  computeCombinedCashflowSummary,
   computeMonthlySummary,
   computeTotalNetBalance,
   computeWalletBalances,
@@ -40,13 +41,20 @@ import {
   TransactionSheet,
   WalletManagerSheet,
 } from './FinanceSheets';
+import { SortableWalletStrip } from './SortableWalletStrip';
+
+function isMissingSortOrderError(err: { code?: string; message?: string } | null | undefined): boolean {
+  if (!err) return false;
+  return err.code === '42703' || Boolean(err.message && /sort_order/i.test(err.message));
+}
 
 export function FinancePage({ userId }: { userId: string }) {
   const { showToast } = useToast();
   const [monthKey, setMonthKey] = useState(getBangkokCurrentMonth());
-  const [chartType, setChartType] = useState<'expense' | 'income'>('expense');
+  const [chartType, setChartType] = useState<'all' | 'expense' | 'income'>('all');
   const [loading, setLoading] = useState(true);
   const [wallets, setWallets] = useState<Wallet[]>([]);
+  const [supportsWalletSortOrder, setSupportsWalletSortOrder] = useState(true);
   const [categories, setCategories] = useState<FinanceCategory[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -98,14 +106,32 @@ export function FinancePage({ userId }: { userId: string }) {
           .order('created_at', { ascending: false }),
       ]);
 
-      if (wRes.error || cRes.error || tRes.error) {
-        setErrorMsg((wRes.error || cRes.error || tRes.error)?.message ?? 'โหลดข้อมูลการเงินไม่สำเร็จ');
+      let walletsRows = wRes.data as Array<Record<string, unknown>> | null;
+      let walletsErr = wRes.error;
+      if (isMissingSortOrderError(walletsErr)) {
+        setSupportsWalletSortOrder(false);
+        const fallbackRes = await supabase
+          .from('wallets')
+          .select('id,user_id,name,initial_balance,icon,color,created_at,updated_at')
+          .order('created_at', { ascending: true });
+        walletsErr = fallbackRes.error;
+        walletsRows = (fallbackRes.data ?? []).map((w, idx) => ({
+          ...w,
+          sort_order: idx,
+        }));
+      } else if (!walletsErr) {
+        setSupportsWalletSortOrder(true);
+      }
+
+      if (walletsErr || cRes.error || tRes.error) {
+        setErrorMsg((walletsErr || cRes.error || tRes.error)?.message ?? 'โหลดข้อมูลการเงินไม่สำเร็จ');
         return;
       }
 
       setWallets(
-        (wRes.data ?? []).map((w) => ({
+        (walletsRows ?? []).map((w, idx) => ({
           ...w,
+          sort_order: typeof w.sort_order === 'number' ? w.sort_order : idx,
           initial_balance: toNumber(w.initial_balance),
         })) as Wallet[],
       );
@@ -147,9 +173,41 @@ export function FinancePage({ userId }: { userId: string }) {
   );
 
   const breakdown = useMemo(
-    () => computeCategoryBreakdown(transactions, categories, monthKey, chartType),
+    () =>
+      computeCategoryBreakdown(
+        transactions,
+        categories,
+        monthKey,
+        chartType === 'income' ? 'income' : 'expense',
+      ),
     [transactions, categories, monthKey, chartType],
   );
+
+  const combinedSummary = useMemo(
+    () => computeCombinedCashflowSummary(transactions, categories, monthKey),
+    [transactions, categories, monthKey],
+  );
+
+  const combinedChartData = useMemo(() => {
+    const items: { key: string; name: string; amount: number; color: string }[] = [];
+    if (combinedSummary.income > 0) {
+      items.push({
+        key: 'income',
+        name: 'รายรับ',
+        amount: combinedSummary.income,
+        color: '#15803D',
+      });
+    }
+    if (combinedSummary.expense > 0) {
+      items.push({
+        key: 'expense',
+        name: 'รายจ่าย',
+        amount: combinedSummary.expense,
+        color: '#B91C1C',
+      });
+    }
+    return items;
+  }, [combinedSummary.income, combinedSummary.expense]);
 
   const filteredTransactions = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -251,17 +309,44 @@ export function FinancePage({ userId }: { userId: string }) {
   }) => {
     if (!supabase) return;
     const nextOrder = wallets.length > 0 ? Math.max(...wallets.map((w) => w.sort_order)) + 1 : 0;
-    const { error } = await supabase.from('wallets').insert({
-      user_id: userId,
-      ...payload,
-      sort_order: nextOrder,
-    });
+    const insertPayload = supportsWalletSortOrder
+      ? { user_id: userId, ...payload, sort_order: nextOrder }
+      : { user_id: userId, ...payload };
+    const { error } = await supabase.from('wallets').insert(insertPayload);
     if (error) {
       showToast(error.message, 'error');
       return;
     }
     showToast('เพิ่มกระเป๋าเงินแล้ว');
     await loadData();
+  };
+
+  const handleReorderWallets = async (reordered: Wallet[]) => {
+    const prev = wallets;
+    setWallets(reordered);
+
+    if (!supabase || !supportsWalletSortOrder) {
+      showToast('จัดลำดับแล้ว (เพิ่มคอลัมน์ sort_order ใน Supabase เพื่อซิงก์ข้ามอุปกรณ์)', 'info');
+      return;
+    }
+
+    const updates = await Promise.all(
+      reordered.map((w) =>
+        supabase!.from('wallets').update({ sort_order: w.sort_order }).eq('id', w.id),
+      ),
+    );
+    const firstError = updates.find((u) => u.error)?.error;
+    if (firstError) {
+      if (isMissingSortOrderError(firstError)) {
+        setSupportsWalletSortOrder(false);
+        showToast('ไม่พบคอลัมน์ sort_order ในฐานข้อมูล — คงลำดับไว้ชั่วคราวในหน้านี้', 'info');
+      } else {
+        setWallets(prev);
+        showToast('บันทึกลำดับกระเป๋าเงินไม่สำเร็จ', 'error');
+      }
+      return;
+    }
+    showToast('บันทึกลำดับกระเป๋าเงินแล้ว');
   };
 
   const handleUpdateWallet = async (
@@ -478,41 +563,15 @@ export function FinancePage({ userId }: { userId: string }) {
                   จัดการ
                 </button>
               </div>
-              <div className="flex gap-3 overflow-x-auto no-scrollbar pb-1">
-                {wallets.map((w) => {
-                  const bal = walletBalances.get(w.id) ?? w.initial_balance;
-                  const active = filterWallet === w.id;
-                  return (
-                    <button
-                      key={w.id}
-                      type="button"
-                      onClick={() => setFilterWallet((prev) => (prev === w.id ? 'all' : w.id))}
-                      className={`min-w-[165px] bg-white border rounded-2xl p-3.5 text-left transition-colors shrink-0 ${
-                        active ? 'border-[#0F766E] ring-1 ring-[#0F766E]' : 'border-[#E6E6E1] hover:border-[#0F766E]/50'
-                      }`}
-                    >
-                      <div className="flex items-center gap-2">
-                        <div
-                          className="w-7 h-7 rounded-lg flex items-center justify-center text-white shrink-0"
-                          style={{ backgroundColor: w.color }}
-                        >
-                          <DynamicIcon name={w.icon} className="w-3.5 h-3.5" />
-                        </div>
-                        <span className="text-xs font-medium text-[#64748B] truncate">
-                          {w.name}
-                        </span>
-                      </div>
-                      <p
-                        className={`mt-2.5 text-base font-semibold tabular-nums ${
-                          bal < 0 ? 'text-[#B91C1C]' : 'text-[#18181B]'
-                        }`}
-                      >
-                        {formatCurrency(bal)}
-                      </p>
-                    </button>
-                  );
-                })}
-              </div>
+              <SortableWalletStrip
+                wallets={wallets}
+                balances={walletBalances}
+                activeWalletFilter={filterWallet}
+                onSelectWallet={(walletId) =>
+                  setFilterWallet((prev) => (prev === walletId ? 'all' : walletId))
+                }
+                onReorder={(reordered) => void handleReorderWallets(reordered)}
+              />
             </section>
           )}
 
@@ -520,25 +579,46 @@ export function FinancePage({ userId }: { userId: string }) {
           <section className="bg-white border border-[#E6E6E1] rounded-2xl p-5">
             <div className="flex items-center justify-between gap-3 flex-wrap">
               <h2 className="text-sm font-semibold text-[#18181B]">สัดส่วนตามหมวดหมู่</h2>
-              <div className="flex items-center gap-1 p-1 rounded-xl bg-[#F6F6F4]">
+              <div
+                role="tablist"
+                aria-label="มุมมองสัดส่วนตามหมวดหมู่"
+                className="flex items-center gap-1 p-1 rounded-xl bg-[#F6F6F4]"
+              >
                 <button
                   type="button"
+                  role="tab"
+                  aria-selected={chartType === 'all'}
+                  onClick={() => setChartType('all')}
+                  className={`min-h-[32px] px-3 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    chartType === 'all'
+                      ? 'bg-white text-[#18181B] border border-[#E6E6E1]'
+                      : 'text-[#64748B] hover:text-[#18181B]'
+                  }`}
+                >
+                  รวม
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={chartType === 'expense'}
                   onClick={() => setChartType('expense')}
-                  className={`min-h-[32px] px-3 rounded-lg text-xs font-medium transition-colors ${
+                  className={`min-h-[32px] px-3 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                     chartType === 'expense'
                       ? 'bg-white text-[#B91C1C] border border-[#E6E6E1]'
-                      : 'text-[#64748B]'
+                      : 'text-[#64748B] hover:text-[#18181B]'
                   }`}
                 >
                   รายจ่าย
                 </button>
                 <button
                   type="button"
+                  role="tab"
+                  aria-selected={chartType === 'income'}
                   onClick={() => setChartType('income')}
-                  className={`min-h-[32px] px-3 rounded-lg text-xs font-medium transition-colors ${
+                  className={`min-h-[32px] px-3 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                     chartType === 'income'
                       ? 'bg-white text-[#15803D] border border-[#E6E6E1]'
-                      : 'text-[#64748B]'
+                      : 'text-[#64748B] hover:text-[#18181B]'
                   }`}
                 >
                   รายรับ
@@ -546,7 +626,192 @@ export function FinancePage({ userId }: { userId: string }) {
               </div>
             </div>
 
-            {breakdown.items.length === 0 ? (
+            {chartType === 'all' ? (
+              combinedSummary.totalFlow === 0 ? (
+                <p className="py-10 text-center text-sm text-[#94A3B8]">
+                  ยังไม่มีข้อมูลรายรับ-รายจ่ายในเดือนนี้
+                </p>
+              ) : (
+                <div className="mt-4 space-y-5">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-center">
+                    <div className="relative h-52 w-full">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <PieChart>
+                          <Pie
+                            data={combinedChartData}
+                            dataKey="amount"
+                            nameKey="name"
+                            cx="50%"
+                            cy="50%"
+                            innerRadius={58}
+                            outerRadius={84}
+                            paddingAngle={combinedChartData.length > 1 ? 2 : 0}
+                          >
+                            {combinedChartData.map((item) => (
+                              <Cell key={item.key} fill={item.color} />
+                            ))}
+                          </Pie>
+                          <Tooltip
+                            formatter={(val: unknown) => [formatCurrency(val), 'จำนวนเงิน']}
+                            contentStyle={{
+                              borderRadius: '12px',
+                              border: '1px solid #E6E6E1',
+                              fontSize: '12px',
+                            }}
+                          />
+                        </PieChart>
+                      </ResponsiveContainer>
+                      <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center px-10">
+                        <span className="text-[11px] text-[#64748B]">คงเหลือสุทธิ</span>
+                        <span
+                          className={`text-sm sm:text-base font-semibold tabular-nums leading-tight mt-0.5 ${
+                            combinedSummary.net > 0
+                              ? 'text-[#15803D]'
+                              : combinedSummary.net < 0
+                                ? 'text-[#B91C1C]'
+                                : 'text-[#18181B]'
+                          }`}
+                        >
+                          {formatCurrency(combinedSummary.net, {
+                            compact: true,
+                            showSign: combinedSummary.net > 0,
+                          })}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="space-y-3.5">
+                      <div>
+                        <div className="flex items-center justify-between gap-2 text-sm">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              className="w-2.5 h-2.5 rounded-full shrink-0 bg-[#15803D]"
+                              aria-hidden="true"
+                            />
+                            <span className="font-medium text-[#18181B]">รายรับ</span>
+                          </div>
+                          <span className="tabular-nums text-[#15803D] font-semibold whitespace-nowrap shrink-0">
+                            {formatCurrency(combinedSummary.income, { compact: true })}{' '}
+                            <span className="text-xs font-medium text-[#64748B]">
+                              ({combinedSummary.incomeShare}%)
+                            </span>
+                          </span>
+                        </div>
+                        <div className="mt-1.5 h-2 rounded-full bg-[#EFEFEA] overflow-hidden">
+                          <div
+                            className="h-full rounded-full bg-[#15803D] transition-all"
+                            style={{ width: `${Math.min(100, combinedSummary.incomeShare)}%` }}
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <div className="flex items-center justify-between gap-2 text-sm">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              className="w-2.5 h-2.5 rounded-full shrink-0 bg-[#B91C1C]"
+                              aria-hidden="true"
+                            />
+                            <span className="font-medium text-[#18181B]">รายจ่าย</span>
+                          </div>
+                          <span className="tabular-nums text-[#B91C1C] font-semibold whitespace-nowrap shrink-0">
+                            {formatCurrency(combinedSummary.expense, { compact: true })}{' '}
+                            <span className="text-xs font-medium text-[#64748B]">
+                              ({combinedSummary.expenseShare}%)
+                            </span>
+                          </span>
+                        </div>
+                        <div className="mt-1.5 h-2 rounded-full bg-[#EFEFEA] overflow-hidden">
+                          <div
+                            className="h-full rounded-full bg-[#B91C1C] transition-all"
+                            style={{ width: `${Math.min(100, combinedSummary.expenseShare)}%` }}
+                          />
+                        </div>
+                      </div>
+
+                      <div className="pt-2.5 border-t border-[#E6E6E1] flex items-center justify-between gap-2 text-sm">
+                        <span className="text-[#64748B]">คงเหลือสุทธิ</span>
+                        <span
+                          className={`font-semibold tabular-nums whitespace-nowrap shrink-0 ${
+                            combinedSummary.net > 0
+                              ? 'text-[#15803D]'
+                              : combinedSummary.net < 0
+                                ? 'text-[#B91C1C]'
+                                : 'text-[#18181B]'
+                          }`}
+                        >
+                          {formatCurrency(combinedSummary.net, {
+                            compact: true,
+                            showSign: combinedSummary.net > 0,
+                          })}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Compact top categories grouped by income & expense */}
+                  <div className="pt-4 border-t border-[#E6E6E1] grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <h3 className="text-xs font-semibold text-[#15803D] mb-2">หมวดหมู่รายรับ</h3>
+                      {combinedSummary.incomeBreakdown.items.length === 0 ? (
+                        <p className="text-xs text-[#94A3B8]">ไม่มีรายรับในเดือนนี้</p>
+                      ) : (
+                        <div className="space-y-1.5">
+                          {combinedSummary.incomeBreakdown.items.slice(0, 5).map((item) => (
+                            <div
+                              key={item.categoryId ?? 'none'}
+                              className="flex items-center justify-between gap-2 text-xs"
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span
+                                  className="w-2 h-2 rounded-full shrink-0"
+                                  style={{ backgroundColor: item.color }}
+                                  aria-hidden="true"
+                                />
+                                <span className="text-[#18181B] truncate">{item.name}</span>
+                              </div>
+                              <span className="tabular-nums text-[#18181B] font-medium whitespace-nowrap shrink-0">
+                                {formatCurrency(item.amount, { compact: true })}{' '}
+                                <span className="text-[#64748B]">({item.percentage}%)</span>
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <div>
+                      <h3 className="text-xs font-semibold text-[#B91C1C] mb-2">หมวดหมู่รายจ่าย</h3>
+                      {combinedSummary.expenseBreakdown.items.length === 0 ? (
+                        <p className="text-xs text-[#94A3B8]">ไม่มีรายจ่ายในเดือนนี้</p>
+                      ) : (
+                        <div className="space-y-1.5">
+                          {combinedSummary.expenseBreakdown.items.slice(0, 5).map((item) => (
+                            <div
+                              key={item.categoryId ?? 'none'}
+                              className="flex items-center justify-between gap-2 text-xs"
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span
+                                  className="w-2 h-2 rounded-full shrink-0"
+                                  style={{ backgroundColor: item.color }}
+                                  aria-hidden="true"
+                                />
+                                <span className="text-[#18181B] truncate">{item.name}</span>
+                              </div>
+                              <span className="tabular-nums text-[#18181B] font-medium whitespace-nowrap shrink-0">
+                                {formatCurrency(item.amount, { compact: true })}{' '}
+                                <span className="text-[#64748B]">({item.percentage}%)</span>
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )
+            ) : breakdown.items.length === 0 ? (
               <p className="py-10 text-center text-sm text-[#94A3B8]">
                 ยังไม่มีข้อมูล{chartType === 'expense' ? 'รายจ่าย' : 'รายรับ'}ในเดือนนี้
               </p>
@@ -809,6 +1074,7 @@ export function FinancePage({ userId }: { userId: string }) {
         balances={walletBalances}
         onCreate={handleCreateWallet}
         onUpdate={handleUpdateWallet}
+        onReorder={(reordered) => void handleReorderWallets(reordered)}
         onDelete={(w) =>
           setConfirmState({
             open: true,
